@@ -2499,25 +2499,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 #endif
 
 			np2_multithread_EnterCriticalSection();
-			// Stage the new image path first. pccore_reset() rebinds/opens HDDs
-			// through diskdrv_hddbind() before the emulated BIOS starts executing.
+			// Stage the HDD image only. The frontend's Reset command is
+			// handled by OnCommand(IDM_RESET), which performs the native reset.
 			diskdrv_setsxsi((REG8)hdddrv, fname);
-			pccore_cfgupdate();
-#ifdef HOOK_SYSKEY
-			stop_hook_systemkey();
-#endif
-			np2_multithread_Suspend();
-			if (nevent_iswork(NEVENT_CDWAIT))
-			{
-				nevent_forceexecute(NEVENT_CDWAIT);
-			}
-			pccore_reset();
 			mounted = (sxsi_getfilename((REG8)hdddrv) != NULL) ? TRUE : FALSE;
-			np2_SetUserPause(0);
-			np2_multithread_Resume();
-#ifdef HOOK_SYSKEY
-			start_hook_systemkey();
-#endif
 			np2_multithread_LeaveCriticalSection();
 			sysmng_updatecaption(SYS_UPDATECAPTION_FDD);
 			return mounted;
