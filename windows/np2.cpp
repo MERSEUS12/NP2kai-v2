@@ -2421,8 +2421,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			OEMCHAR fname[MAX_PATH] = {0};
 			DWORD attrs;
 			const OEMCHAR *ext;
-			int hdddrv = -1;
-			int i;
+			const REG8 hdddrv = 0x20; // Native SCSI unit 0 (IDM_SCSI0OPEN).
 			BOOL mounted = FALSE;
 
 			if (cds == NULL || cds->lpData == NULL)
@@ -2479,24 +2478,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 				return FALSE;
 			}
 
-			// Use an existing HDD slot; never replace a configured CD-ROM slot.
-#if defined(SUPPORT_IDEIO)
-			for (i = 0; i < 4; i++)
-			{
-				if (np2cfg.idetype[i] == 0x01)
-				{
-					hdddrv = i;
-					break;
-				}
-			}
-			if (hdddrv < 0)
-			{
-				return FALSE;
-			}
-#else
-			// The non-IDEIO Windows build exposes the first two SASI HDD slots.
-			hdddrv = 0;
-#endif
+			// Match the native SCSI > Open Hard Disk command (IDM_SCSI0OPEN),
+			// which calls dialog_changehdd(hWnd, 0x20).
 
 			np2_multithread_EnterCriticalSection();
 			// Stage the HDD image only. The frontend's Reset command is
