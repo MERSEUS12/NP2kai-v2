@@ -128,7 +128,6 @@ void cmwacom_setNCControl(bool enable);
 static	TCHAR		szClassName[] = _T("NP2-MainWindow");
 
 // Frontend IPC: WM_COPYDATA carries a UTF-16 path to an HDD image.
-static const ULONG_PTR NP2_FRONTEND_COPYDATA_ID = 0x50433938; // "PC98"
 static const ULONG_PTR NP2_FRONTEND_VOLUME_COPYDATA_ID = 0x50433939; // "PC99"
 		HWND		g_hWndMain;
 		HINSTANCE	g_hInstance;
@@ -2417,19 +2416,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 		case WM_COPYDATA:
 		{
 			PCOPYDATASTRUCT cds = (PCOPYDATASTRUCT)lParam;
-			TCHAR tpath[MAX_PATH] = {0};
-			OEMCHAR fname[MAX_PATH] = {0};
-			DWORD attrs;
-			const OEMCHAR *ext;
-			const REG8 hdddrv = 0x20; // Native SCSI unit 0 (IDM_SCSI0OPEN).
-			BOOL mounted = FALSE;
-
 			if (cds == NULL || cds->lpData == NULL)
 			{
 				return FALSE;
 			}
 
-			// The frontend controls the emulator's own mixer, not Windows master volume.
+			// The frontend may control the emulator's own mixer volume.
+			// HDD images are opened only through NP2kai's native Harddisk menu.
 			if (cds->dwData == NP2_FRONTEND_VOLUME_COPYDATA_ID)
 			{
 				int nVolume;
@@ -2447,53 +2440,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 				np2_multithread_LeaveCriticalSection();
 				return TRUE;
 			}
-
-			if (cds->dwData != NP2_FRONTEND_COPYDATA_ID ||
-				cds->cbData < sizeof(TCHAR) ||
-				cds->cbData > sizeof(tpath) || (cds->cbData % sizeof(TCHAR)) != 0)
-			{
-				return FALSE;
-			}
-
-			CopyMemory(tpath, cds->lpData, cds->cbData);
-			tpath[MAX_PATH - 1] = 0;
-			if (tpath[0] == 0)
-			{
-				return FALSE;
-			}
-			attrs = GetFileAttributes(tpath);
-			if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
-			{
-				return FALSE;
-			}
-
-#if defined(OSLANG_UTF8)
-			milstr_ncpy(fname, tpath, NELEMENTS(fname));
-#else
-			file_cpyname(fname, tpath, NELEMENTS(fname));
-#endif
-			ext = file_getext(fname);
-			if (file_cmpname(ext, str_hdi) && file_cmpname(ext, str_thd) && file_cmpname(ext, str_nhd))
-			{
-				return FALSE;
-			}
-
-			// Match the native SCSI > Open Hard Disk command (IDM_SCSI0OPEN),
-			// which calls dialog_changehdd(hWnd, 0x20).
-
-			np2_multithread_EnterCriticalSection();
-			// Stage the HDD image only. The frontend's Reset command is
-			// handled by OnCommand(IDM_RESET), which performs the native reset.
-			diskdrv_setsxsi((REG8)hdddrv, fname);
-			{
-				const OEMCHAR *staged = diskdrv_getsxsi((REG8)hdddrv);
-				mounted = (staged != NULL && staged[0] != '\0') ? TRUE : FALSE;
-			}
-			np2_multithread_LeaveCriticalSection();
-			sysmng_updatecaption(SYS_UPDATECAPTION_FDD);
-			return mounted;
+			return FALSE;
 		}
-
 		case WM_DROPFILES:
 			np2_multithread_EnterCriticalSection();
 			if(np2oscfg.dragdrop){
