@@ -2485,7 +2485,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			// Stage the HDD image only. The frontend's Reset command is
 			// handled by OnCommand(IDM_RESET), which performs the native reset.
 			diskdrv_setsxsi((REG8)hdddrv, fname);
-			mounted = (sxsi_getfilename((REG8)hdddrv) != NULL) ? TRUE : FALSE;
+			{
+				const OEMCHAR *staged = diskdrv_getsxsi((REG8)hdddrv);
+				mounted = (staged != NULL && staged[0] != '\0') ? TRUE : FALSE;
+			}
 			np2_multithread_LeaveCriticalSection();
 			sysmng_updatecaption(SYS_UPDATECAPTION_FDD);
 			return mounted;
