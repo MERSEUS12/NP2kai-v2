@@ -2840,6 +2840,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 						}
 						break;
 					}
+					else if ((wParam >= IDM_IDE0OPEN && wParam <= IDM_SCSI7STATE) ||
+						wParam == IDM_IDEOPT) {
+						// System-menu selections arrive as WM_SYSCOMMAND; reuse the
+						// exact native HDD command path used by the main menu.
+						OnCommand(hWnd, MAKEWPARAM(wParam, 0));
+						break;
+					}
 					else {
 						return(DefWindowProc(hWnd, msg, wParam, lParam));
 					}
@@ -4285,7 +4292,7 @@ void loadNP2INI(const OEMCHAR *fname){
 #endif
 	
 	HMENU hSysMenu = GetSystemMenu(hWnd, FALSE);
-	//sysmenu_initialize(hSysMenu); // 対応面倒くさい
+	sysmenu_initialize(hSysMenu); // Native icon menu: Screen Size and Harddisk controls.
 	
 	HMENU hMenu = np2class_gethmenu(hWnd);
 	//xmenu_initialize(hMenu); // 対応面倒くさい
