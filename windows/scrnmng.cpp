@@ -181,14 +181,18 @@ void scrnres_writeini()
 
 void scrnmng_setwindowsize(HWND hWnd, int width, int height)
 {
-	// In embedded mode the host owns the viewport geometry. Keep the emulator
-	// child fitted to the complete client area instead of applying desktop sizing.
+	// Embedded mode: NP2kai owns the emulated image size. Keep the child
+	// window at its native content size; the host only positions it in the viewport.
 	HWND parent = GetParent(hWnd);
 	if (parent) {
-		RECT client;
-		if (GetClientRect(parent, &client)) {
-			SetWindowPos(hWnd, NULL, 0, 0, client.right - client.left,
-				client.bottom - client.top, SWP_NOZORDER | SWP_NOACTIVATE);
+		RECT rw = {};
+		RECT rc = {};
+		if (GetWindowRect(hWnd, &rw) && GetClientRect(hWnd, &rc)) {
+			int cx = width + np2oscfg.paddingx * 2 * scrnstat.multiple / 8;
+			int cy = height + np2oscfg.paddingy * 2 * scrnstat.multiple / 8;
+			cx += (rw.right - rw.left) - (rc.right - rc.left);
+			cy += (rw.bottom - rw.top) - (rc.bottom - rc.top);
+			SetWindowPos(hWnd, NULL, 0, 0, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
 		}
 		return;
 	}
