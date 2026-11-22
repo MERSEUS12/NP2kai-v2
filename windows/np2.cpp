@@ -2397,7 +2397,49 @@ static void OnCommand(HWND hWnd, WPARAM wParam)
 	sysmng_update(update);
 }
 
+static BOOL ForwardMouseToOverlayHost(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_LBUTTONUP:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONDBLCLK:
+        case WM_MBUTTONUP:
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONDBLCLK:
+        case WM_XBUTTONUP:
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+            break;
+        default:
+            return FALSE;
+    }
+
+    HWND host = GetAncestor(hWnd, GA_ROOT);
+    if (!host || host == hWnd || !IsWindow(host)) return FALSE;
+
+    LPARAM hostLParam = lParam;
+    if (msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL) {
+        POINT point{
+            static_cast<short>(LOWORD(lParam)),
+            static_cast<short>(HIWORD(lParam))
+        };
+        MapWindowPoints(hWnd, host, &point, 1);
+        hostLParam = MAKELPARAM(point.x, point.y);
+    }
+
+    return SendMessage(host, msg, wParam, hostLParam) != 0;
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+
+    if (ForwardMouseToOverlayHost(hWnd, msg, wParam, lParam)) {
+        return 0;
+    }
 
 	PAINTSTRUCT	ps;
 	RECT		rc;
