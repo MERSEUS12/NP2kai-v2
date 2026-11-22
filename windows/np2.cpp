@@ -3503,13 +3503,19 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			
 #if defined(SUPPORT_SCRN_DIRECT3D)
 		case WM_SETFOCUS:
-			if (!screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
+			// The embedded child window must remain visible when WebView2/overlay
+			// input temporarily changes focus. Restoring it here is unnecessary;
+			// the host owns its placement and lifetime.
+			if (!GetParent(hWnd) && !screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
 				ShowWindow( hWnd, SW_RESTORE );
 			}
 			break;
 
 		case WM_KILLFOCUS:
-			if (!screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
+			// In standalone fullscreen mode NP2kai minimizes on focus loss.
+			// Do not do that when hosted as a child: overlay interaction would
+			// otherwise collapse the emulator to its caption/title strip.
+			if (!GetParent(hWnd) && !screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
 				ShowWindow( hWnd, SW_MINIMIZE );
 			}
 			break;
