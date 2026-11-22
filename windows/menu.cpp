@@ -203,6 +203,31 @@ void sysmenu_initialize(HMENU hMenu)
 #endif
 
 	uPos += menu_addmenures(hMenu, uPos, IDR_SYS, FALSE);
+
+	// Add the complete native hard-disk menu to the emulator icon system menu.
+	// This reuses the same menu resources and command handlers as the main menu.
+	HMENU hmenuHdd = CreatePopupMenu();
+	if (hmenuHdd)
+	{
+		int hddPos = 0;
+#if defined(SUPPORT_IDEIO)
+		hddPos += menu_addmenures(hmenuHdd, hddPos, IDR_IDEMENU, FALSE);
+#else
+		hddPos += menu_addmenures(hmenuHdd, hddPos, IDR_SASIMENU, FALSE);
+#endif
+#if defined(SUPPORT_SCSI)
+		hddPos += menu_addmenures(hmenuHdd, hddPos, IDR_SCSIMENU, TRUE);
+#endif
+		if (hddPos > 0 && InsertMenuString(hMenu, uPos, MF_BYPOSITION | MF_POPUP,
+			(UINT_PTR)hmenuHdd, IDS_HDD))
+		{
+			uPos++;
+		}
+		else
+		{
+			DestroyMenu(hmenuHdd);
+		}
+	}
 	AppendMenu(hMenu, MF_SEPARATOR, 0, NULL);
 	AppendMenu(hMenu, MF_STRING, IDM_CRT_ENABLE, TEXT("CRT scanlines"));
 	AppendMenu(hMenu, MF_STRING, IDM_CRT_STRENGTH_LOW, TEXT("CRT intensity: Low"));

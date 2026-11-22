@@ -128,7 +128,6 @@ void cmwacom_setNCControl(bool enable);
 static	TCHAR		szClassName[] = _T("NP2-MainWindow");
 
 // Frontend IPC: WM_COPYDATA carries a UTF-16 path to an HDD image.
-static const ULONG_PTR NP2_FRONTEND_COPYDATA_ID = 0x50433938; // "PC98"
 static const ULONG_PTR NP2_FRONTEND_VOLUME_COPYDATA_ID = 0x50433939; // "PC99"
 		HWND		g_hWndMain;
 		HINSTANCE	g_hInstance;
@@ -2398,7 +2397,45 @@ static void OnCommand(HWND hWnd, WPARAM wParam)
 	sysmng_update(update);
 }
 
+static BOOL ForwardMouseToOverlayHost(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_LBUTTONUP:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONDBLCLK:
+        case WM_MBUTTONUP:
+        case WM_MOUSEWHEEL:
+            break;
+        default:
+            return FALSE;
+    }
+
+    HWND host = GetAncestor(hWnd, GA_ROOT);
+    if (!host || host == hWnd || !IsWindow(host)) return FALSE;
+
+    LPARAM hostLParam = lParam;
+    if (msg != WM_MOUSEWHEEL) {
+        POINT point{
+            static_cast<short>(LOWORD(lParam)),
+            static_cast<short>(HIWORD(lParam))
+        };
+        MapWindowPoints(hWnd, host, &point, 1);
+        hostLParam = MAKELPARAM(point.x, point.y);
+    }
+
+    return SendMessage(host, msg, wParam, hostLParam) != 0;
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+
+    if (ForwardMouseToOverlayHost(hWnd, msg, wParam, lParam)) {
+        return 0;
+    }
 
 	PAINTSTRUCT	ps;
 	RECT		rc;
@@ -2417,20 +2454,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 		case WM_COPYDATA:
 		{
 			PCOPYDATASTRUCT cds = (PCOPYDATASTRUCT)lParam;
-			TCHAR tpath[MAX_PATH] = {0};
-			OEMCHAR fname[MAX_PATH] = {0};
-			DWORD attrs;
-			const OEMCHAR *ext;
-			int hdddrv = -1;
-			int i;
-			BOOL mounted = FALSE;
-
 			if (cds == NULL || cds->lpData == NULL)
 			{
 				return FALSE;
 			}
 
-			// The frontend controls the emulator's own mixer, not Windows master volume.
+			// The frontend may control the emulator's own mixer volume.
+			// HDD images are opened only through NP2kai's native Harddisk menu.
 			if (cds->dwData == NP2_FRONTEND_VOLUME_COPYDATA_ID)
 			{
 				int nVolume;
@@ -2448,81 +2478,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 				np2_multithread_LeaveCriticalSection();
 				return TRUE;
 			}
-
-			if (cds->dwData != NP2_FRONTEND_COPYDATA_ID ||
-				cds->cbData < sizeof(TCHAR) ||
-				cds->cbData > sizeof(tpath) || (cds->cbData % sizeof(TCHAR)) != 0)
-			{
-				return FALSE;
-			}
-
-			CopyMemory(tpath, cds->lpData, cds->cbData);
-			tpath[MAX_PATH - 1] = 0;
-			if (tpath[0] == 0)
-			{
-				return FALSE;
-			}
-			attrs = GetFileAttributes(tpath);
-			if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
-			{
-				return FALSE;
-			}
-
-#if defined(OSLANG_UTF8)
-			milstr_ncpy(fname, tpath, NELEMENTS(fname));
-#else
-			file_cpyname(fname, tpath, NELEMENTS(fname));
-#endif
-			ext = file_getext(fname);
-			if (file_cmpname(ext, str_hdi) && file_cmpname(ext, str_thd) && file_cmpname(ext, str_nhd))
-			{
-				return FALSE;
-			}
-
-			// Use an existing HDD slot; never replace a configured CD-ROM slot.
-#if defined(SUPPORT_IDEIO)
-			for (i = 0; i < 4; i++)
-			{
-				if (np2cfg.idetype[i] == 0x01)
-				{
-					hdddrv = i;
-					break;
-				}
-			}
-			if (hdddrv < 0)
-			{
-				return FALSE;
-			}
-#else
-			// The non-IDEIO Windows build exposes the first two SASI HDD slots.
-			hdddrv = 0;
-#endif
-
-			np2_multithread_EnterCriticalSection();
-			// Stage the new image path first. pccore_reset() rebinds/opens HDDs
-			// through diskdrv_hddbind() before the emulated BIOS starts executing.
-			diskdrv_setsxsi((REG8)hdddrv, fname);
-			pccore_cfgupdate();
-#ifdef HOOK_SYSKEY
-			stop_hook_systemkey();
-#endif
-			np2_multithread_Suspend();
-			if (nevent_iswork(NEVENT_CDWAIT))
-			{
-				nevent_forceexecute(NEVENT_CDWAIT);
-			}
-			pccore_reset();
-			mounted = (sxsi_getfilename((REG8)hdddrv) != NULL) ? TRUE : FALSE;
-			np2_SetUserPause(0);
-			np2_multithread_Resume();
-#ifdef HOOK_SYSKEY
-			start_hook_systemkey();
-#endif
-			np2_multithread_LeaveCriticalSection();
-			sysmng_updatecaption(SYS_UPDATECAPTION_FDD);
-			return mounted;
+			return FALSE;
 		}
-
 		case WM_DROPFILES:
 			np2_multithread_EnterCriticalSection();
 			if(np2oscfg.dragdrop){
@@ -2869,6 +2826,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 						}
 						break;
 					}
+					else if ((wParam >= IDM_IDE0OPEN && wParam <= IDM_SCSI7STATE) ||
+						wParam == IDM_IDEOPT) {
+						// System-menu selections arrive as WM_SYSCOMMAND; reuse the
+						// exact native HDD command path used by the main menu.
+						OnCommand(hWnd, MAKEWPARAM(wParam, 0));
+						break;
+					}
 					else {
 						return(DefWindowProc(hWnd, msg, wParam, lParam));
 					}
@@ -2953,7 +2917,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			break;
 
 		case WM_MOVE:
-			if ((!scrnmng_isfullscreen()) &&
+			if (!Np2Arg::GetInstance()->parentWindow() &&
+				(!scrnmng_isfullscreen()) &&
 				(!(GetWindowLong(hWnd, GWL_STYLE) &
 									(WS_MAXIMIZE | WS_MINIMIZE)))) {
 				GetWindowRect(hWnd, &rc);
@@ -3538,13 +3503,19 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			
 #if defined(SUPPORT_SCRN_DIRECT3D)
 		case WM_SETFOCUS:
-			if (!screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
+			// The embedded child window must remain visible when WebView2/overlay
+			// input temporarily changes focus. Restoring it here is unnecessary;
+			// the host owns its placement and lifetime.
+			if (!GetParent(hWnd) && !screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
 				ShowWindow( hWnd, SW_RESTORE );
 			}
 			break;
 
 		case WM_KILLFOCUS:
-			if (!screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
+			// In standalone fullscreen mode NP2kai minimizes on focus loss.
+			// Do not do that when hosted as a child: overlay interaction would
+			// otherwise collapse the emulator to its caption/title strip.
+			if (!GetParent(hWnd) && !screenChanging && scrnmng_isfullscreen() && scrnmng_current_drawtype==DRAWTYPE_DIRECT3D && !np2oscfg.d3d_exclusive && !winui_en) {
 				ShowWindow( hWnd, SW_MINIMIZE );
 			}
 			break;
@@ -4313,7 +4284,7 @@ void loadNP2INI(const OEMCHAR *fname){
 #endif
 	
 	HMENU hSysMenu = GetSystemMenu(hWnd, FALSE);
-	//sysmenu_initialize(hSysMenu); // 対応面倒くさい
+	sysmenu_initialize(hSysMenu); // Native icon menu: Screen Size and Harddisk controls.
 	
 	HMENU hMenu = np2class_gethmenu(hWnd);
 	//xmenu_initialize(hMenu); // 対応面倒くさい
@@ -4330,10 +4301,10 @@ void loadNP2INI(const OEMCHAR *fname){
 	}else{
 		g_scrnmode = np2oscfg.scrnmode = 0;
 	}
-	if (Np2Arg::GetInstance()->fullscreen())
+	if (Np2Arg::GetInstance()->fullscreen() && !Np2Arg::GetInstance()->parentWindow())
 	{
 		g_scrnmode |= SCRNMODE_FULLSCREEN;
-	}
+}
 	if (np2cfg.RASTER) {
 		g_scrnmode |= SCRNMODE_HIGHCOLOR;
 	}
@@ -4724,18 +4695,36 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst,
 		CDebugUtyView::Initialize(hInstance);
 	}
 
-	style = WS_OVERLAPPED | WS_SYSMENU | WS_CAPTION | WS_MINIMIZEBOX;
-	if (np2oscfg.thickframe) {
+	const HWND parentWindow = Np2Arg::GetInstance()->parentWindow();
+	if (parentWindow && !IsWindow(parentWindow)) {
+		OutputDebugString(_T("NP2kai: invalid /parenthwnd handle.\\n"));
+		UnloadExternalResource();
+		TRACETERM();
+		dosio_term();
+		return FALSE;
+	}
+	style = parentWindow ? (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) :
+		(WS_OVERLAPPED | WS_SYSMENU | WS_CAPTION | WS_MINIMIZEBOX);
+	if (!parentWindow && np2oscfg.thickframe) {
 		style |= WS_THICKFRAME;
 	}
 	
-	winx = np2oscfg.winx;
-	winy = np2oscfg.winy;
+	winx = parentWindow ? 0 : np2oscfg.winx;
+	winy = parentWindow ? 0 : np2oscfg.winy;
 	hWnd = CreateWindowEx(0, szClassName, np2oscfg.titles, style,
 						winx, winy, 640, 400,
-						NULL, NULL, hInstance, NULL);
-	winloc_DisableCornerRound(g_hWndMain);
+						parentWindow, NULL, hInstance, NULL);
+	if (!hWnd) {
+		OutputDebugString(_T("NP2kai: failed to create main window.\\n"));
+		UnloadExternalResource();
+		TRACETERM();
+		dosio_term();
+		return FALSE;
+	}
 	g_hWndMain = hWnd;
+	if (!parentWindow) {
+		winloc_DisableCornerRound(g_hWndMain);
+	}
 
 	//{
 	//	HMODULE modUsedr32 = LoadLibraryA("User32.dll");
@@ -4782,7 +4771,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst,
 	}else{
 		g_scrnmode = np2oscfg.scrnmode = 0;
 	}
-	if (Np2Arg::GetInstance()->fullscreen())
+	if (Np2Arg::GetInstance()->fullscreen() && !Np2Arg::GetInstance()->parentWindow())
 	{
 		g_scrnmode |= SCRNMODE_FULLSCREEN;
 	}
