@@ -111,6 +111,12 @@ typedef struct {
 static	D3D			d3d = { 0 };
 static	SCRNSURF	scrnsurf = { 0 };
 
+// An embedded NP2kai window is always presented through the host's child viewport.
+// Treat it as borderless/windowed even when the standalone D3D option is exclusive.
+static BOOL scrnmngD3D_isexclusive(void) {
+	return np2oscfg.d3d_exclusive && (GetParent(g_hWndMain) == NULL);
+}
+
 #ifdef SUPPORT_WAB
 static	int mt_wabdrawing = 0;
 static	int mt_wabpausedrawing = 0;
@@ -144,7 +150,7 @@ static void getscreensize(int *screenwidth, int *screenheight, UINT scrnmode){
 	int			multiple;
 	
 	if (scrnmode & SCRNMODE_FULLSCREEN) {
-		if (np2oscfg.d3d_exclusive) {
+		if (scrnmngD3D_isexclusive()) {
 			width = min(scrnstat.width, d3d.width);
 			height = min(scrnstat.height, d3d.height);
 		}
@@ -156,6 +162,7 @@ static void getscreensize(int *screenwidth, int *screenheight, UINT scrnmode){
 		scrnwidth = width;
 		scrnheight = height;
 		fscrnmod = FSCRNCFG_fscrnmod & FSCRNMOD_ASPECTMASK;
+		if (GetParent(g_hWndMain)) fscrnmod = FSCRNMOD_ASPECTFIX;
 		switch(fscrnmod) {
 			default:
 			case FSCRNMOD_NORESIZE:
@@ -257,7 +264,7 @@ static void renewalclientsize(BOOL winloc) {
 
 	// 描画範囲～
 	if (d3d.scrnmode & SCRNMODE_FULLSCREEN) {
-		if (!np2oscfg.d3d_exclusive) {
+		if (!scrnmngD3D_isexclusive()) {
 			width = scrnstat.width;
 			height = scrnstat.height;
 		}
@@ -269,6 +276,7 @@ static void renewalclientsize(BOOL winloc) {
 			extend = min(scrnstat.extend, d3d.extend);
 		}
 		fscrnmod = FSCRNCFG_fscrnmod & FSCRNMOD_ASPECTMASK;
+		if (GetParent(g_hWndMain)) fscrnmod = FSCRNMOD_ASPECTFIX;
 		d3d.scrn.left = (d3d.width - scrnwidth) / 2;
 		d3d.scrn.top = (d3d.height - scrnheight) / 2;
 		d3d.scrn.right = d3d.scrn.left + scrnwidth;
@@ -808,8 +816,9 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 	GUID			devguid = {0};
 	int				bufwidth, bufheight;
 	int				k = 0;
+	BOOL			embedded;
 
-	//np2oscfg.d3d_exclusive = 0;// 排他モードは廃止
+	//scrnmngD3D_isexclusive() = 0;// 排他モードは廃止
 
 	if(devicelostflag) return(FAILURE);
 	
@@ -820,6 +829,7 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 	}
 
 	d3d_enter_criticalsection();
+	embedded = (GetParent(g_hWndMain) != NULL);
 	scrnmng_create_pending = false;
 
 	current_d3d_imode = FSCRNCFG_d3d_imode;
@@ -898,7 +908,7 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 	d3d.d3dparam.hDeviceWindow = g_hWndMain;
 	// D3D9 exclusive fullscreen cannot present into a WS_CHILD viewport.
 	d3d.d3dparam.Windowed = (GetParent(g_hWndMain) ||
-		!((scrnmode & SCRNMODE_FULLSCREEN) && np2oscfg.d3d_exclusive)) ? TRUE : FALSE;
+		!((scrnmode & SCRNMODE_FULLSCREEN) && scrnmngD3D_isexclusive())) ? TRUE : FALSE;
 	d3d.d3dparam.EnableAutoDepthStencil = FALSE;
 	d3d.d3dparam.AutoDepthStencilFormat = D3DFMT_D16;
 	d3d.d3dparam.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
@@ -931,7 +941,7 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 		fscrnmod = FSCRNCFG_fscrnmod;
 
 		// 排他モードを使わないとき
-		if(!np2oscfg.d3d_exclusive){
+		if(!scrnmngD3D_isexclusive()){
 			MONITORINFOENUMDATA mondata = {0};
 			fscrnmod |= FSCRNMOD_SAMERES | FSCRNMOD_SAMEBPP; // 排他モードを使わないとき、解像度変更しないことにする（できなくはないが面倒なことこの上ない）
 			GetWindowRect(g_hWndMain, &mondata.np2windowrect); // 猫ウィンドウの位置とサイズを取得
@@ -942,8 +952,18 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 				mondata.monitorrect.right = GetSystemMetrics(SM_CXSCREEN);
 				mondata.monitorrect.bottom = GetSystemMetrics(SM_CYSCREEN);
 			}
-			MoveWindow(g_hWndMain, mondata.monitorrect.left, mondata.monitorrect.top, 
-				mondata.monitorrect.right - mondata.monitorrect.left, mondata.monitorrect.bottom - mondata.monitorrect.top, TRUE); // ウィンドウサイズを全画面に変える
+			const int monitorWidth = mondata.monitorrect.right - mondata.monitorrect.left;
+			const int monitorHeight = mondata.monitorrect.bottom - mondata.monitorrect.top;
+			if (embedded) {
+				// Child coordinates are relative to the fullscreen host viewport, not the desktop.
+				width = monitorWidth;
+				height = monitorHeight;
+				MoveWindow(g_hWndMain, 0, 0, monitorWidth, monitorHeight, TRUE);
+			}
+			else {
+				MoveWindow(g_hWndMain, mondata.monitorrect.left, mondata.monitorrect.top,
+					monitorWidth, monitorHeight, TRUE);
+			}
 		}
 		if(np2_multithread_Enabled()){
 			fscrnmod |= FSCRNMOD_SAMERES | FSCRNMOD_SAMEBPP; // マルチスレッドモードのときも解像度変更しないことにする（手抜き）
@@ -953,7 +973,7 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 			current_d3d_imode = D3D_IMODE_NEAREST_NEIGHBOR;
 		}
 		if ((fscrnmod & (FSCRNMOD_SAMERES | FSCRNMOD_SAMEBPP)) && EnumDisplaySettings(NULL, ENUM_REGISTRY_SETTINGS, &devmode)) {
-			if (fscrnmod & FSCRNMOD_SAMERES) {
+			if ((fscrnmod & FSCRNMOD_SAMERES) && !embedded) {
 				width = devmode.dmPelsWidth;
 				height = devmode.dmPelsHeight;
 			}
@@ -1001,7 +1021,7 @@ BRESULT scrnmngD3D_create(UINT8 scrnmode) {
 			bufheight += 1;
 		}
 
-		if (!np2oscfg.d3d_exclusive) {
+		if (!scrnmngD3D_isexclusive()) {
 			// 画面サイズ超えを許可する
 			int wabwidth = max(scrnstat.width, 640);
 			int wabheight = max(scrnstat.height, 400);
@@ -1248,13 +1268,13 @@ void scrnmngD3D_fullscrnmenu(int y) {
 			d3d.menudisp = menudisp;
 			if (menudisp == 1) {
 				np2class_enablemenu(g_hWndMain, TRUE);
-				if(np2oscfg.d3d_exclusive) d3d.d3ddev->SetDialogBoxMode(TRUE);
+				if(scrnmngD3D_isexclusive()) d3d.d3ddev->SetDialogBoxMode(TRUE);
 				//d3d.d3ddev->Present(NULL, NULL, NULL, NULL);
 				//InvalidateRect(g_hWndMain, NULL, TRUE);
 				//DrawMenuBar(g_hWndMain);
 			}
 			else {
-				if(np2oscfg.d3d_exclusive) d3d.d3ddev->SetDialogBoxMode(FALSE);
+				if(scrnmngD3D_isexclusive()) d3d.d3ddev->SetDialogBoxMode(FALSE);
 				np2class_enablemenu(g_hWndMain, FALSE);
 				clearoutfullscreen();
 			}
@@ -1271,7 +1291,7 @@ void scrnmngD3D_topwinui(void) {
 	mousemng_disable(MOUSEPROC_WINUI);
 	d3d_enter_criticalsection();
 	if (!d3d.cliping++) {
-		if (np2oscfg.d3d_exclusive)
+		if (scrnmngD3D_isexclusive())
 		{
 			if (d3d.d3ddev)
 			{
@@ -1295,7 +1315,7 @@ void scrnmngD3D_clearwinui(void) {
 #ifndef __GNUC__
 		WINNLSEnableIME(g_hWndMain, FALSE);
 #endif
-		if (np2oscfg.d3d_exclusive)
+		if (scrnmngD3D_isexclusive())
 		{
 			if (d3d.d3ddev)
 			{
@@ -2645,7 +2665,7 @@ void scrnmngD3D_updatefsres(void) {
 	rect.right = width;
 	rect.bottom = height;
 
-	if(((FSCRNCFG_fscrnmod & FSCRNMOD_SAMERES) || !np2oscfg.d3d_exclusive || np2_multithread_Enabled()) && (g_scrnmode & SCRNMODE_FULLSCREEN)){
+	if(((FSCRNCFG_fscrnmod & FSCRNMOD_SAMERES) || !scrnmngD3D_isexclusive() || np2_multithread_Enabled()) && (g_scrnmode & SCRNMODE_FULLSCREEN)){
 		int d3dscrw = d3d.scrn.right - d3d.scrn.left;
 		int d3dscrh = d3d.scrn.bottom - d3d.scrn.top;
 		if (width < d3dscrw && height < d3dscrh && np2wab.lastWidth < d3dscrw && np2wab.lastHeight < d3dscrh) {
