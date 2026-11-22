@@ -2409,11 +2409,7 @@ static BOOL ForwardMouseToOverlayHost(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         case WM_MBUTTONDOWN:
         case WM_MBUTTONDBLCLK:
         case WM_MBUTTONUP:
-        case WM_XBUTTONDOWN:
-        case WM_XBUTTONDBLCLK:
-        case WM_XBUTTONUP:
         case WM_MOUSEWHEEL:
-        case WM_MOUSEHWHEEL:
             break;
         default:
             return FALSE;
@@ -2423,7 +2419,7 @@ static BOOL ForwardMouseToOverlayHost(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     if (!host || host == hWnd || !IsWindow(host)) return FALSE;
 
     LPARAM hostLParam = lParam;
-    if (msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL) {
+    if (msg != WM_MOUSEWHEEL) {
         POINT point{
             static_cast<short>(LOWORD(lParam)),
             static_cast<short>(HIWORD(lParam))
