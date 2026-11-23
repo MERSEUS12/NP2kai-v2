@@ -53,6 +53,7 @@
 #include "cpucore.h"
 #include "pccore.h"
 #include "statsave.h"
+#include "savestate_profile.h"
 #include "iocore.h"
 #include "pc9861k.h"
 #include "mpu98ii.h"
@@ -751,6 +752,13 @@ void np2active_renewal(void) {										// ver0.30
 #if defined(SUPPORT_RESUME) || defined(SUPPORT_STATSAVE)
 static void getstatfilename(OEMCHAR *path, const OEMCHAR *ext, int size) {
 
+#if defined(SUPPORT_STATSAVE)
+	// Per-game profiles: <root>\<game-id>\slotNN.nst.  Falls back to the
+	// legacy INI-relative slot when profiles are not enabled.
+	if (savestate_profile_stat_path(path, ext, size)) {
+		return;
+	}
+#endif
 	initgetfile(path, size);
 	//file_cpyname(path, modulefile, size);
 	file_cutext(path);
@@ -4067,6 +4075,9 @@ static void ExecuteOneFrame_MT_EmulateThread(BOOL bDraw)
 		bDraw = TRUE;
 	}
 
+#if defined(SUPPORT_STATSAVE)
+	savestate_profile_process();
+#endif
 	pccore_exec(bDraw);
 
 	recvideo_write();
@@ -4080,6 +4091,9 @@ static void ExecuteOneFrame(BOOL bDraw)
 
 	joymng_sync();
 	mousemng_sync();
+#if defined(SUPPORT_STATSAVE)
+	savestate_profile_process();
+#endif
 	pccore_exec(bDraw);
 	recvideo_write();
 #if defined(SUPPORT_DCLOCK)
@@ -4633,6 +4647,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst,
 	file_setcd(modulefile);
 	Np2Arg::GetInstance()->Parse();
 	initload();
+#if defined(SUPPORT_STATSAVE)
+	savestate_profile_initialize();
+#endif
 	toolwin_readini();
 	kdispwin_readini();
 	skbdwin_readini();
@@ -5246,6 +5263,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInst,
 	TRACETERM();
 	_MEM_USED(TEXT("report.txt"));
 	dosio_term();
+
+#if defined(SUPPORT_STATSAVE)
+	savestate_profile_terminate();
+#endif
 
 	Np2Arg::Release();
 	
